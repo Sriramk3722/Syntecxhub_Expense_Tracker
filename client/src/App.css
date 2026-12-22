@@ -885,3 +885,31 @@ body {
   letter-spacing: 2px;
   color: #4338ca;
 }
+/* Show / Hide Password */
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-wrap input {
+  width: 100%;
+  padding-right: 4.2rem;
+}
+
+.toggle-password-btn {
+  position: absolute;
+  right: 0.55rem;
+  background: transparent;
+  border: none;
+  color: #4f46e5;
+  font-weight: 700;
+  font-size: 0.78rem;
+  cursor: pointer;
+  padding: 0.25rem 0.45rem;
+  border-radius: 6px;
+}
+
+.toggle-password-btn:hover {
+  background: #eef2ff;
+}

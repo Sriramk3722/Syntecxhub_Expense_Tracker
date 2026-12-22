@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import "./App.css";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 const toLocalDateStr = (d) => {
   const offset = d.getTimezoneOffset();
@@ -55,6 +55,11 @@ export default function App() {
   const [authForm, setAuthForm] = useState({ name: "", email: "", password: "" });
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+
+  // Password visibility toggles
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // Forgot / Reset Password state
   const [resetStep, setResetStep] = useState(1); // 1 = email, 2 = code + new password
@@ -193,7 +198,6 @@ export default function App() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || "Reset failed");
 
-        // Reset back to login screen
         setAuthView("login");
         setResetStep(1);
         setDemoResetCode("");
@@ -202,6 +206,9 @@ export default function App() {
         setConfirmPassword("");
         setForgotEmail("");
         setAuthForm({ name: "", email: "", password: "" });
+        setShowPassword(false);
+        setShowNewPassword(false);
+        setShowConfirmPassword(false);
         setToast("Password reset successful! Please sign in.");
       } catch (err) {
         setAuthError(err.message);
@@ -582,15 +589,25 @@ export default function App() {
 
               <label className="field">
                 <span>Password</span>
-                <input
-                  type="password"
-                  placeholder="••••••••"
-                  value={authForm.password}
-                  onChange={(e) =>
-                    setAuthForm({ ...authForm, password: e.target.value })
-                  }
-                  required
-                />
+                <div className="password-wrap">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    placeholder="••••••••"
+                    value={authForm.password}
+                    onChange={(e) =>
+                      setAuthForm({ ...authForm, password: e.target.value })
+                    }
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="toggle-password-btn"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
               </label>
 
               {authView === "login" && (
@@ -604,6 +621,7 @@ export default function App() {
                       setResetStep(1);
                       setForgotEmail(authForm.email);
                       setDemoResetCode("");
+                      setShowPassword(false);
                     }}
                   >
                     Forgot password?
@@ -633,11 +651,10 @@ export default function App() {
                   onClick={() => {
                     setAuthError("");
                     setAuthView(authView === "login" ? "register" : "login");
+                    setShowPassword(false);
                   }}
                 >
-                  {authView === "login"
-                    ? "Create an account"
-                    : "Sign in"}
+                  {authView === "login" ? "Create an account" : "Sign in"}
                 </button>
               </p>
             </form>
@@ -709,24 +726,44 @@ export default function App() {
 
                   <label className="field">
                     <span>New Password</span>
-                    <input
-                      type="password"
-                      placeholder="At least 4 characters"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      required
-                    />
+                    <div className="password-wrap">
+                      <input
+                        type={showNewPassword ? "text" : "password"}
+                        placeholder="At least 4 characters"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="toggle-password-btn"
+                        onClick={() => setShowNewPassword((prev) => !prev)}
+                        aria-label={showNewPassword ? "Hide password" : "Show password"}
+                      >
+                        {showNewPassword ? "Hide" : "Show"}
+                      </button>
+                    </div>
                   </label>
 
                   <label className="field">
                     <span>Confirm New Password</span>
-                    <input
-                      type="password"
-                      placeholder="Re-enter new password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      required
-                    />
+                    <div className="password-wrap">
+                      <input
+                        type={showConfirmPassword ? "text" : "password"}
+                        placeholder="Re-enter new password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="toggle-password-btn"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                      >
+                        {showConfirmPassword ? "Hide" : "Show"}
+                      </button>
+                    </div>
                   </label>
 
                   <button
