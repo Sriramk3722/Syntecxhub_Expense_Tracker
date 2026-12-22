@@ -49,10 +49,20 @@ export default function App() {
       return null;
     }
   });
-  const [isLogin, setIsLogin] = useState(true);
+
+  // "login" | "register" | "forgot"
+  const [authView, setAuthView] = useState("login");
   const [authForm, setAuthForm] = useState({ name: "", email: "", password: "" });
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+
+  // Forgot / Reset Password state
+  const [resetStep, setResetStep] = useState(1); // 1 = email, 2 = code + new password
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [demoResetCode, setDemoResetCode] = useState("");
+  const [resetCodeInput, setResetCodeInput] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
 
   // ---------- Transaction & UI State (useState) ----------
   const [transactions, setTransactions] = useState([]);
@@ -81,12 +91,12 @@ export default function App() {
     if (!token && authFirstInputRef.current) {
       authFirstInputRef.current.focus();
     }
-  }, [isLogin, token]);
+  }, [authView, resetStep, token]);
 
   // Toast auto-hide (useEffect)
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 2500);
+    const timer = setTimeout(() => setToast(""), 2800);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -95,13 +105,13 @@ export default function App() {
     localStorage.setItem("expense_monthly_limit", String(monthlyLimit));
   }, [monthlyLimit]);
 
-  // ---------- Auth Submit (useCallback) ----------
+  // ---------- Login / Register Submit (useCallback) ----------
   const handleAuthSubmit = useCallback(
     async (e) => {
       e.preventDefault();
       setAuthError("");
       setAuthLoading(true);
-      const endpoint = isLogin ? "/auth/login" : "/auth/register";
+      const endpoint = authView === "login" ? "/auth/login" : "/auth/register";
 
       try {
         const res = await fetch(`${API_URL}${endpoint}`, {
@@ -123,7 +133,83 @@ export default function App() {
         setAuthLoading(false);
       }
     },
-    [isLogin, authForm]
+    [authView, authForm]
+  );
+
+  // ---------- Send Reset Code (useCallback) ----------
+  const handleSendResetCode = useCallback(
+    async (e) => {
+      e.preventDefault();
+      setAuthError("");
+      setAuthLoading(true);
+
+      try {
+        const res = await fetch(`${API_URL}/auth/forgot-password`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: forgotEmail.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || "Could not send reset code");
+
+        setDemoResetCode(data.resetCode || "");
+        setResetStep(2);
+        setToast("Reset code generated!");
+      } catch (err) {
+        setAuthError(err.message);
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [forgotEmail]
+  );
+
+  // ---------- Reset Password (useCallback) ----------
+  const handleResetPassword = useCallback(
+    async (e) => {
+      e.preventDefault();
+      setAuthError("");
+
+      if (newPassword.length < 4) {
+        setAuthError("New password must be at least 4 characters.");
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setAuthError("Passwords do not match.");
+        return;
+      }
+
+      setAuthLoading(true);
+      try {
+        const res = await fetch(`${API_URL}/auth/reset-password`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: forgotEmail.trim(),
+            resetCode: resetCodeInput.trim(),
+            newPassword,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || "Reset failed");
+
+        // Reset back to login screen
+        setAuthView("login");
+        setResetStep(1);
+        setDemoResetCode("");
+        setResetCodeInput("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setForgotEmail("");
+        setAuthForm({ name: "", email: "", password: "" });
+        setToast("Password reset successful! Please sign in.");
+      } catch (err) {
+        setAuthError(err.message);
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [forgotEmail, resetCodeInput, newPassword, confirmPassword]
   );
 
   const handleLogout = useCallback(() => {
@@ -149,7 +235,6 @@ export default function App() {
         const data = await res.json();
         setTransactions(data);
       } catch {
-        // Mock API fallback
         try {
           const mockRes = await fetch(
             "https://jsonplaceholder.typicode.com/posts?_limit=4"
@@ -353,7 +438,7 @@ export default function App() {
     const todayStr = getTodayStr();
     const startOfWeek = new Date(now);
     const day = startOfWeek.getDay();
-    const diff = day === 0 ? -6 : 1 - day; // Monday start
+    const diff = day === 0 ? -6 : 1 - day;
     startOfWeek.setDate(startOfWeek.getDate() + diff);
     startOfWeek.setHours(0, 0, 0, 0);
     const startWeekStr = toLocalDateStr(startOfWeek);
@@ -425,11 +510,13 @@ export default function App() {
   }, [filteredTransactions]);
 
   // =========================================================
-  // AUTH SCREEN
+  // AUTH SCREEN (Login / Register / Forgot Password)
   // =========================================================
   if (!token) {
     return (
       <div className="auth-page">
+        {toast && <div className="toast">{toast}</div>}
+
         <div className="auth-shell">
           <div className="auth-hero">
             <div className="brand-pill">✦ Syntecxhub Expense Tracker</div>
@@ -449,78 +536,226 @@ export default function App() {
             </div>
           </div>
 
-          <form className="auth-card" onSubmit={handleAuthSubmit}>
-            <h2>{isLogin ? "Welcome back" : "Create your account"}</h2>
-            <p className="auth-sub">
-              {isLogin
-                ? "Sign in to manage your expenses"
-                : "Start tracking your income & spending"}
-            </p>
+          {/* LOGIN / REGISTER */}
+          {authView !== "forgot" && (
+            <form className="auth-card" onSubmit={handleAuthSubmit}>
+              <h2>
+                {authView === "login" ? "Welcome back" : "Create your account"}
+              </h2>
+              <p className="auth-sub">
+                {authView === "login"
+                  ? "Sign in to manage your expenses"
+                  : "Start tracking your income & spending"}
+              </p>
 
-            {authError && <div className="error-banner">{authError}</div>}
+              {authError && <div className="error-banner">{authError}</div>}
 
-            {!isLogin && (
+              {authView === "register" && (
+                <label className="field">
+                  <span>Full Name</span>
+                  <input
+                    ref={authFirstInputRef}
+                    type="text"
+                    placeholder="e.g. Sriram"
+                    value={authForm.name}
+                    onChange={(e) =>
+                      setAuthForm({ ...authForm, name: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+              )}
+
               <label className="field">
-                <span>Full Name</span>
+                <span>Email Address</span>
                 <input
-                  ref={authFirstInputRef}
-                  type="text"
-                  placeholder="e.g. Sriram"
-                  value={authForm.name}
+                  ref={authView === "login" ? authFirstInputRef : null}
+                  type="email"
+                  placeholder="you@example.com"
+                  value={authForm.email}
                   onChange={(e) =>
-                    setAuthForm({ ...authForm, name: e.target.value })
+                    setAuthForm({ ...authForm, email: e.target.value })
                   }
                   required
                 />
               </label>
-            )}
 
-            <label className="field">
-              <span>Email Address</span>
-              <input
-                ref={isLogin ? authFirstInputRef : null}
-                type="email"
-                placeholder="you@example.com"
-                value={authForm.email}
-                onChange={(e) =>
-                  setAuthForm({ ...authForm, email: e.target.value })
-                }
-                required
-              />
-            </label>
+              <label className="field">
+                <span>Password</span>
+                <input
+                  type="password"
+                  placeholder="••••••••"
+                  value={authForm.password}
+                  onChange={(e) =>
+                    setAuthForm({ ...authForm, password: e.target.value })
+                  }
+                  required
+                />
+              </label>
 
-            <label className="field">
-              <span>Password</span>
-              <input
-                type="password"
-                placeholder="••••••••"
-                value={authForm.password}
-                onChange={(e) =>
-                  setAuthForm({ ...authForm, password: e.target.value })
-                }
-                required
-              />
-            </label>
+              {authView === "login" && (
+                <div className="forgot-row">
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setAuthError("");
+                      setAuthView("forgot");
+                      setResetStep(1);
+                      setForgotEmail(authForm.email);
+                      setDemoResetCode("");
+                    }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              )}
 
-            <button className="primary-btn" type="submit" disabled={authLoading}>
-              {authLoading
-                ? "Please wait..."
-                : isLogin
-                ? "Sign In"
-                : "Create Account"}
-            </button>
-
-            <p className="switch-text">
-              {isLogin ? "New here? " : "Already have an account? "}
               <button
-                type="button"
-                className="link-btn"
-                onClick={() => setIsLogin(!isLogin)}
+                className="primary-btn"
+                type="submit"
+                disabled={authLoading}
               >
-                {isLogin ? "Create an account" : "Sign in"}
+                {authLoading
+                  ? "Please wait..."
+                  : authView === "login"
+                  ? "Sign In"
+                  : "Create Account"}
               </button>
-            </p>
-          </form>
+
+              <p className="switch-text">
+                {authView === "login"
+                  ? "New here? "
+                  : "Already have an account? "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    setAuthError("");
+                    setAuthView(authView === "login" ? "register" : "login");
+                  }}
+                >
+                  {authView === "login"
+                    ? "Create an account"
+                    : "Sign in"}
+                </button>
+              </p>
+            </form>
+          )}
+
+          {/* FORGOT / RESET PASSWORD */}
+          {authView === "forgot" && (
+            <div className="auth-card">
+              <h2>Reset Password</h2>
+              <p className="auth-sub">
+                {resetStep === 1
+                  ? "Enter your registered email to receive a 6-digit reset code."
+                  : "Enter the reset code and choose a new password."}
+              </p>
+
+              {authError && <div className="error-banner">{authError}</div>}
+
+              {resetStep === 1 && (
+                <form
+                  onSubmit={handleSendResetCode}
+                  style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}
+                >
+                  <label className="field">
+                    <span>Registered Email</span>
+                    <input
+                      ref={authFirstInputRef}
+                      type="email"
+                      placeholder="you@example.com"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <button
+                    className="primary-btn"
+                    type="submit"
+                    disabled={authLoading}
+                  >
+                    {authLoading ? "Sending..." : "Send Reset Code"}
+                  </button>
+                </form>
+              )}
+
+              {resetStep === 2 && (
+                <form
+                  onSubmit={handleResetPassword}
+                  style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}
+                >
+                  {demoResetCode && (
+                    <div className="demo-code-box">
+                      <span>Demo Reset Code (normally emailed):</span>
+                      <strong>{demoResetCode}</strong>
+                    </div>
+                  )}
+
+                  <label className="field">
+                    <span>6-Digit Reset Code</span>
+                    <input
+                      ref={authFirstInputRef}
+                      type="text"
+                      placeholder="Enter 6-digit code"
+                      value={resetCodeInput}
+                      onChange={(e) => setResetCodeInput(e.target.value)}
+                      maxLength={6}
+                      required
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>New Password</span>
+                    <input
+                      type="password"
+                      placeholder="At least 4 characters"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span>Confirm New Password</span>
+                    <input
+                      type="password"
+                      placeholder="Re-enter new password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <button
+                    className="primary-btn"
+                    type="submit"
+                    disabled={authLoading}
+                  >
+                    {authLoading ? "Resetting..." : "Reset Password"}
+                  </button>
+                </form>
+              )}
+
+              <p className="switch-text">
+                Remembered it?{" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    setAuthError("");
+                    setAuthView("login");
+                    setResetStep(1);
+                    setDemoResetCode("");
+                  }}
+                >
+                  Back to Sign In
+                </button>
+              </p>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -562,10 +797,12 @@ export default function App() {
           <div className="over-budget-banner" role="alert">
             <div className="alert-icon">⚠️</div>
             <div>
-              <strong>Monthly Limit Exceeded — You spent more than the limit!</strong>
+              <strong>
+                Monthly Limit Exceeded — You spent more than the limit!
+              </strong>
               <p>
-                You have spent {formatINR(budgetProgress.spent)} this month, which
-                is <strong>{formatINR(budgetProgress.overAmount)} over</strong>{" "}
+                You have spent {formatINR(budgetProgress.spent)} this month,
+                which is <strong>{formatINR(budgetProgress.overAmount)} over</strong>{" "}
                 your monthly limit of {formatINR(budgetProgress.limit)}.
               </p>
             </div>
@@ -835,12 +1072,15 @@ export default function App() {
           ) : filteredTransactions.length === 0 ? (
             <div className="empty-state">
               <p>No transactions match your filter.</p>
-              <span>Try clearing search/month filter or adding a new entry.</span>
+              <span>
+                Try clearing search/month filter or adding a new entry.
+              </span>
             </div>
           ) : (
             <ul className="tx-list">
               {filteredTransactions.map((tx) => {
-                const meta = CATEGORY_META[tx.category] || CATEGORY_META.General;
+                const meta =
+                  CATEGORY_META[tx.category] || CATEGORY_META.General;
                 return (
                   <li key={tx._id} className={`tx-item ${tx.type}`}>
                     <div className="tx-left">
