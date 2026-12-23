@@ -2,6 +2,8 @@ const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const fs = require("fs");
+const path = require("path");
 require("dotenv").config();
 
 const app = express();
@@ -10,65 +12,61 @@ app.use(express.json());
 
 const JWT_SECRET = process.env.JWT_SECRET || "syntecxhub_secret_key";
 
-// Optional MongoDB setup (works without MongoDB too)
-let User = null;
-let Transaction = null;
+const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
 
 const toDateStr = (d) => {
   const offset = d.getTimezoneOffset();
   return new Date(d.getTime() - offset * 60000).toISOString().slice(0, 10);
 };
 
-const today = new Date();
-const daysAgo = (n) => {
-  const d = new Date(today);
-  d.setDate(d.getDate() - n);
-  return toDateStr(d);
+// ---------- File-based fallback store (so accounts survive restarts) ----------
+const DATA_FILE = path.join(__dirname, "data.json");
+
+const loadFileData = () => {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, "utf-8");
+      const parsed = JSON.parse(raw);
+      return {
+        users: Array.isArray(parsed.users) ? parsed.users : [],
+        transactions: Array.isArray(parsed.transactions)
+          ? parsed.transactions
+          : [],
+      };
+    }
+  } catch (err) {
+    console.error("Failed to read data.json:", err.message);
+  }
+  return { users: [], transactions: [] };
 };
 
-const memoryUsers = [];
-const memoryTransactions = [
-  {
-    _id: "1",
-    userId: "demo",
-    title: "Freelance Project",
-    amount: 50000,
-    type: "income",
-    category: "Salary",
-    date: daysAgo(2),
-  },
-  {
-    _id: "2",
-    userId: "demo",
-    title: "Groceries",
-    amount: 1850,
-    type: "expense",
-    category: "Food",
-    date: daysAgo(1),
-  },
-  {
-    _id: "3",
-    userId: "demo",
-    title: "Electric Bill",
-    amount: 2200,
-    type: "expense",
-    category: "Utilities",
-    date: daysAgo(5),
-  },
-  {
-    _id: "4",
-    userId: "demo",
-    title: "Metro Card Recharge",
-    amount: 500,
-    type: "expense",
-    category: "Transport",
-    date: daysAgo(0),
-  },
-];
+const saveFileData = () => {
+  try {
+    fs.writeFileSync(
+      DATA_FILE,
+      JSON.stringify(
+        { users: fileUsers, transactions: fileTransactions },
+        null,
+        2
+      ),
+      "utf-8"
+    );
+  } catch (err) {
+    console.error("Failed to save data.json:", err.message);
+  }
+};
+
+const initialData = loadFileData();
+const fileUsers = initialData.users;
+const fileTransactions = initialData.transactions;
+
+// Optional MongoDB setup
+let User = null;
+let Transaction = null;
 
 async function initDB() {
   if (!process.env.MONGO_URI) {
-    console.log("No MONGO_URI found — using in-memory database.");
+    console.log("No MONGO_URI found — using local data.json storage.");
     return;
   }
   try {
@@ -97,7 +95,7 @@ async function initDB() {
     Transaction =
       mongoose.models.Transaction || mongoose.model("Transaction", txSchema);
   } catch (err) {
-    console.error("MongoDB failed, using memory store:", err.message);
+    console.error("MongoDB failed, using local data.json store:", err.message);
   }
 }
 initDB();
@@ -116,9 +114,12 @@ const authMiddleware = (req, res, next) => {
   }
 };
 
-// Register
+// ---------- Register ----------
 app.post("/api/auth/register", async (req, res) => {
-  const { name, email, password } = req.body;
+  const name = String(req.body.name || "").trim();
+  const email = normalizeEmail(req.body.email);
+  const password = String(req.body.password || "");
+
   if (!name || !email || !password) {
     return res.status(400).json({ message: "All fields are required" });
   }
@@ -126,6 +127,7 @@ app.post("/api/auth/register", async (req, res) => {
   if (User) {
     const existing = await User.findOne({ email });
     if (existing) return res.status(400).json({ message: "User already exists" });
+
     const hashed = await bcrypt.hash(password, 10);
     const user = await User.create({ name, email, password: hashed });
     const token = jwt.sign({ id: user._id, name: user.name }, JWT_SECRET);
@@ -135,19 +137,26 @@ app.post("/api/auth/register", async (req, res) => {
     });
   }
 
-  const existing = memoryUsers.find((u) => u.email === email);
+  const existing = fileUsers.find((u) => normalizeEmail(u.email) === email);
   if (existing) return res.status(400).json({ message: "User already exists" });
 
   const hashed = await bcrypt.hash(password, 10);
   const user = { id: Date.now().toString(), name, email, password: hashed };
-  memoryUsers.push(user);
+  fileUsers.push(user);
+  saveFileData();
+
   const token = jwt.sign({ id: user.id, name: user.name }, JWT_SECRET);
   res.json({ token, user: { id: user.id, name: user.name, email: user.email } });
 });
 
-// Login
+// ---------- Login ----------
 app.post("/api/auth/login", async (req, res) => {
-  const { email, password } = req.body;
+  const email = normalizeEmail(req.body.email);
+  const password = String(req.body.password || "");
+
+  if (!email || !password) {
+    return res.status(400).json({ message: "Email and password required" });
+  }
 
   if (User) {
     const user = await User.findOne({ email });
@@ -161,53 +170,65 @@ app.post("/api/auth/login", async (req, res) => {
     });
   }
 
-  const user = memoryUsers.find((u) => u.email === email);
+  const user = fileUsers.find((u) => normalizeEmail(u.email) === email);
   if (!user) return res.status(400).json({ message: "Invalid credentials" });
   const valid = await bcrypt.compare(password, user.password);
   if (!valid) return res.status(400).json({ message: "Invalid credentials" });
+
   const token = jwt.sign({ id: user.id, name: user.name }, JWT_SECRET);
   res.json({ token, user: { id: user.id, name: user.name, email: user.email } });
 });
 
-// Forgot Password — generate 6-digit reset code
+// ---------- Forgot Password ----------
 app.post("/api/auth/forgot-password", async (req, res) => {
-  const { email } = req.body;
+  const email = normalizeEmail(req.body.email);
   if (!email) return res.status(400).json({ message: "Email is required" });
 
   const code = Math.floor(100000 + Math.random() * 900000).toString();
-  const expires = Date.now() + 10 * 60 * 1000; // 10 minutes
+  const expires = Date.now() + 10 * 60 * 1000;
 
   if (User) {
     const user = await User.findOne({ email });
-    if (!user) return res.status(404).json({ message: "No account found with this email" });
+    if (!user) {
+      return res.status(404).json({ message: "No account found with this email" });
+    }
     user.resetCode = code;
     user.resetCodeExpires = expires;
     await user.save();
     return res.json({
-      message: "Reset code generated. In production this is sent to your email.",
+      message: "Reset code generated.",
       resetCode: code,
     });
   }
 
-  const user = memoryUsers.find((u) => u.email === email);
-  if (!user) return res.status(404).json({ message: "No account found with this email" });
+  const user = fileUsers.find((u) => normalizeEmail(u.email) === email);
+  if (!user) {
+    return res.status(404).json({ message: "No account found with this email" });
+  }
 
   user.resetCode = code;
   user.resetCodeExpires = expires;
+  saveFileData();
+
   res.json({
-    message: "Reset code generated. In production this is sent to your email.",
+    message: "Reset code generated.",
     resetCode: code,
   });
 });
 
-// Reset Password — verify code and update password
+// ---------- Reset Password ----------
 app.post("/api/auth/reset-password", async (req, res) => {
-  const { email, resetCode, newPassword } = req.body;
+  const email = normalizeEmail(req.body.email);
+  const resetCode = String(req.body.resetCode || "").trim();
+  const newPassword = String(req.body.newPassword || "");
+
   if (!email || !resetCode || !newPassword) {
     return res.status(400).json({ message: "All fields are required" });
   }
   if (newPassword.length < 4) {
-    return res.status(400).json({ message: "Password must be at least 4 characters" });
+    return res
+      .status(400)
+      .json({ message: "Password must be at least 4 characters" });
   }
 
   if (User) {
@@ -224,10 +245,12 @@ app.post("/api/auth/reset-password", async (req, res) => {
     user.resetCode = undefined;
     user.resetCodeExpires = undefined;
     await user.save();
-    return res.json({ message: "Password reset successful! You can now sign in." });
+    return res.json({
+      message: "Password reset successful! You can now sign in.",
+    });
   }
 
-  const user = memoryUsers.find((u) => u.email === email);
+  const user = fileUsers.find((u) => normalizeEmail(u.email) === email);
   if (!user) return res.status(404).json({ message: "User not found" });
   if (
     user.resetCode !== resetCode ||
@@ -240,19 +263,23 @@ app.post("/api/auth/reset-password", async (req, res) => {
   user.password = await bcrypt.hash(newPassword, 10);
   delete user.resetCode;
   delete user.resetCodeExpires;
-  res.json({ message: "Password reset successful! You can now sign in." });
+  saveFileData();
+
+  res.json({
+    message: "Password reset successful! You can now sign in.",
+  });
 });
 
-// Get transactions
+// ---------- Get transactions ----------
 app.get("/api/transactions", authMiddleware, async (req, res) => {
   if (Transaction) {
     const txs = await Transaction.find({ userId: req.user.id });
     return res.json(txs);
   }
-  res.json(memoryTransactions);
+  res.json(fileTransactions);
 });
 
-// Add transaction
+// ---------- Add transaction ----------
 app.post("/api/transactions", authMiddleware, async (req, res) => {
   const { title, amount, type, category, date } = req.body;
   if (!title || !amount) {
@@ -282,11 +309,12 @@ app.post("/api/transactions", authMiddleware, async (req, res) => {
     category: category || "General",
     date: txDate,
   };
-  memoryTransactions.unshift(tx);
+  fileTransactions.unshift(tx);
+  saveFileData();
   res.status(201).json(tx);
 });
 
-// Update transaction (edit)
+// ---------- Update transaction ----------
 app.put("/api/transactions/:id", authMiddleware, async (req, res) => {
   const { title, amount, type, category, date } = req.body;
   if (!title || !amount) {
@@ -311,21 +339,22 @@ app.put("/api/transactions/:id", authMiddleware, async (req, res) => {
     return res.json(updated);
   }
 
-  const idx = memoryTransactions.findIndex((t) => t._id === req.params.id);
+  const idx = fileTransactions.findIndex((t) => t._id === req.params.id);
   if (idx === -1) return res.status(404).json({ message: "Not found" });
 
-  memoryTransactions[idx] = {
-    ...memoryTransactions[idx],
+  fileTransactions[idx] = {
+    ...fileTransactions[idx],
     title,
     amount: Number(amount),
     type: type || "expense",
     category: category || "General",
     date: txDate,
   };
-  res.json(memoryTransactions[idx]);
+  saveFileData();
+  res.json(fileTransactions[idx]);
 });
 
-// Delete transaction
+// ---------- Delete transaction ----------
 app.delete("/api/transactions/:id", authMiddleware, async (req, res) => {
   if (Transaction) {
     await Transaction.findOneAndDelete({
@@ -334,8 +363,9 @@ app.delete("/api/transactions/:id", authMiddleware, async (req, res) => {
     });
     return res.json({ message: "Deleted" });
   }
-  const idx = memoryTransactions.findIndex((t) => t._id === req.params.id);
-  if (idx !== -1) memoryTransactions.splice(idx, 1);
+  const idx = fileTransactions.findIndex((t) => t._id === req.params.id);
+  if (idx !== -1) fileTransactions.splice(idx, 1);
+  saveFileData();
   res.json({ message: "Deleted" });
 });
 
